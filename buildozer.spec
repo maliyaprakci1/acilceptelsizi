@@ -1,44 +1,42 @@
 [app]
 
-# Uygulama temel bilgileri
+# Uygulama Başlığı ve Paket Bilgileri
 title = Acil Cep Telsizi
 package.name = acilceptelsizi
 package.domain = org.afet.telsiz
 
-# Kaynak kod dizini ve dahil edilecek dosya uzantıları
+# Kaynak Kod Klasörü ve Dahil Edilecek Dosyalar
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,apk
+source.include_exts = py,png,jpg,kv,atlas,dat,txt
 
-# Versiyon bilgisi
-version = 1.0.0
+# Uygulama Sürümü
+version = 1.2.0
 
-# Android derlemesinde dahil edilecek Python kütüphaneleri
-requirements = python3,kivy==2.3.0,numpy,plyer,pyjnius,android
+# Gerekli Kütüphaneler (Zero-NumPy: Hızlı Derleme & Küçük Boyut)
+requirements = python3,kivy==2.3.0,plyer,pyjnius,android
 
-# Ekran yönü ve tam ekran ayarları
+# Tam Ekran ve Dikey (Portre) Modu
+fullscreen = 1
 orientation = portrait
-fullscreen = 0
 
-# --- ANDROID İZİNLERİ (Mikrofon, Kamera/Flaş, Konum, Wi-Fi Broadcast) ---
-android.permissions = RECORD_AUDIO,CAMERA,FLASHLIGHT,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,INTERNET,ACCESS_NETWORK_STATE,ACCESS_WIFI_STATE,CHANGE_WIFI_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK
+# Android İzinleri (Mikrofon, Kamera Flaşı, Wi-Fi/Hotspot ve Ağ Erişimi)
+android.permissions = INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE, RECORD_AUDIO, MODIFY_AUDIO_SETTINGS, CAMERA, FLASHLIGHT, WAKE_LOCK, ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION
 
-# Android SDK ve NDK sürüm ayarları
+# Android SDK & API Ayarları
 android.api = 33
 android.minapi = 24
-android.ndk = 25b
+android.build_tools = 34.0.0
 android.accept_sdk_license = True
 
-# Hedef işlemci mimarileri (Modern ve eski tüm Android telefonlar)
-android.archs = arm64-v8a,armeabi-v7a
+# Çift İşlemci Mimarisi Desteği (Tüm Modern ve Eski Android Telefonlar)
+android.archs = arm64-v8a, armeabi-v7a
 
-# Uygulama açıkken ekranın kapanmasını önleme ve arka plan kararlılığı
-android.wakelock = True
-
-# Log seviyesi
+# Android Yedekleme ve Log Ayarları
+android.allow_backup = True
 log_level = 2
 
 [buildozer]
 
-# Derleme çıktı dizini
-bin_dir = ./bin
-warn_on_root = 1
+# Derleme Klasörü Ayarları
+log_level = 2
+warn_on_root = 0
