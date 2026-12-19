@@ -5,10 +5,19 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: ArtemSBulgakov/buildozer-action@v1
-        with:
-          buildozer_version: stable
-          command: buildozer android debug
+      - name: Sistem Paketlerini Kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev
+      - name: Buildozer Kur ve Ayarla
+        run: |
+          pip3 install --user buildozer cython==0.29.36
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - name: APK Derle
+        run: |
+          python3 -c 'lines=[l for l in open("buildozer.spec",encoding="utf-8") if "android.build_tools" not in l]; open("buildozer.spec","w",encoding="utf-8").writelines(lines)'
+          sed -i 's/\[app\]/[app]\nandroid.build_tools = 34.0.0/' buildozer.spec
+          yes | buildozer -v android debug
       - uses: actions/upload-artifact@v4
         with:
           name: AcilCepTelsizi-APK
