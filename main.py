@@ -1,4 +1,4 @@
-# main.py - Acil Cep Telsizi Ana Uygulama (Sayaç, Okundu Bilgisi, Pil & Bildirim Sesli)
+# main.py - Acil Cep Telsizi Ana Uygulama (Tam Otomatik Kurtarma & Çaresizlik Çözümleri)
 
 import os
 import sys
@@ -32,14 +32,14 @@ class AcilTelsizApp(App):
 
         self.audio = AudioEngine(on_audio_captured=self._on_mic_data)
         self.network = UDPNetworkEngine(on_audio_received=self._on_net_audio, on_status_change=self._on_net_status)
-        self.sos = SOSBeacon(audio_engine=self.audio)
+        self.sos = SOSBeacon(audio_engine=self.audio, on_radio_update=self._on_beacon_radio_info)
         self.mesh = MeshMessenger(
             device_name="Cihaz-" + self.network.device_id.decode("utf-8")[:4],
             on_message_received=self._on_mesh_msg,
             on_stats_update=self._on_stats_update,
             on_ack_received=self._on_ack_received,
         )
-        self.sharer = APKSharer()
+        self.sharer = APKSharer(on_downloaded=self._on_apk_downloaded)
 
         callbacks = {
             "ptt_press": self.audio.start_recording, "ptt_release": self.audio.stop_recording,
@@ -51,8 +51,29 @@ class AcilTelsizApp(App):
         self.screen = WalkieTalkieScreen(callbacks=callbacks)
         return self.screen
 
+    def _on_beacon_radio_info(self, info_msg: str):
+        self._save_and_log(info_msg)
+        if self.sos.hotspot_ssid and self.sos.hotspot_pass:
+            ip = self._get_best_share_ip()
+            full_msg = (
+                f"ACİL: ENKAZ ALTINDAYIM!{self._get_battery_percent()} | "
+                f"Bluetooth/Wi-Fi Direct listesinden \"ACIL_ENKAZ_ALTINDAYIM\" ağına tıkla ve benimle iletişim kur! "
+                f"(Wi-Fi Ağ Adı: {self.sos.hotspot_ssid} | Açık Şifre: {self.sos.hotspot_pass} | İndirme: http://{ip}:{config.APK_SHARE_PORT})"
+            )
+            self.sharer.set_emergency_message(full_msg)
+            self.mesh.send_emergency_packet(full_msg)
+
+    def _on_apk_downloaded(self, client_ip: str, total_count: int):
+        self._play_notify_tone("recv")
+        self._save_and_log(f"[KURULUM İNDİRİLDİ] {client_ip} uygulamayı indirdi! (Toplam İndiren: {total_count})")
+
+    def _get_best_share_ip(self) -> str:
+        ip = self.network.get_local_ip()
+        if ip.startswith("127.") or "Ağ Yok" in ip:
+            return "192.168.43.1"
+        return ip
+
     def _play_notify_tone(self, kind: str):
-        """WhatsApp tarzı mesaj gitti (tek tok tık) ve geldi (çift melodik ton) sesi çalar."""
         def _tone():
             try:
                 if kind == "sent":
@@ -74,7 +95,6 @@ class AcilTelsizApp(App):
         except Exception:
             pass
         return ""
-
     def _load_saved_key(self) -> str:
         if os.path.exists(self.key_file):
             try:
@@ -83,6 +103,7 @@ class AcilTelsizApp(App):
             except Exception:
                 pass
         return config.DEFAULT_CHANNEL_KEY
+
     def _unlock_private_channel(self, entered_key: str) -> bool:
         if entered_key.strip() == self.active_private_key:
             self.is_private_unlocked = True
@@ -123,7 +144,7 @@ class AcilTelsizApp(App):
         self._load_chat_history()
         self.network.start()
         self.mesh.start()
-        self.screen.append_log(f"[SİSTEM] Yerel IP: {self.network.get_local_ip()}")
+        self.screen.append_log(f"[SİSTEM] Yerel IP: {self._get_best_share_ip()}")
 
     def on_stop(self):
         self.sos.stop()
@@ -161,7 +182,13 @@ class AcilTelsizApp(App):
     def _request_android_permissions(self):
         if platform == "android":
             from android.permissions import request_permissions, Permission
-            request_permissions([Permission.RECORD_AUDIO, Permission.CAMERA, Permission.ACCESS_FINE_LOCATION, Permission.ACCESS_WIFI_STATE, Permission.CHANGE_WIFI_STATE])
+            request_permissions([
+                Permission.RECORD_AUDIO, Permission.CAMERA, Permission.ACCESS_FINE_LOCATION,
+                Permission.ACCESS_WIFI_STATE, Permission.CHANGE_WIFI_STATE,
+                "android.permission.BLUETOOTH", "android.permission.BLUETOOTH_ADMIN",
+                "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_ADVERTISE",
+                "android.permission.BLUETOOTH_SCAN", "android.permission.NEARBY_WIFI_DEVICES",
+            ])
 
     def _on_mic_data(self, pcm_bytes: bytes):
         self.network.send_audio_packet(pcm_bytes)
@@ -175,7 +202,7 @@ class AcilTelsizApp(App):
 
     def _on_net_status(self, msg: str):
         if hasattr(self, "screen"):
-            self.screen.update_status(f"{msg} | IP: {self.network.get_local_ip()}")
+            self.screen.update_status(f"{msg} | IP: {self._get_best_share_ip()}")
 
     def _on_stats_update(self, active_count: int, seen_count: int):
         if hasattr(self, "screen"):
@@ -190,7 +217,17 @@ class AcilTelsizApp(App):
         self._save_and_log(f"[{payload.get('time', '')}] {payload.get('sender', '?')} (Atlama:{payload.get('hops', 0)}): {payload.get('status', '')}")
 
     def _send_trapped_alert(self):
-        self._send_mesh_alert(f"ACİL: ENKAZ ALTINDAYIM!{self._get_battery_percent()}")
+        self.sos.activate_emergency_radios()
+        ip = self._get_best_share_ip()
+        self.sharer.start(ip)
+        ssid_txt = f"Wi-Fi Ağ Adı: {self.sos.hotspot_ssid} | Açık Şifre: {self.sos.hotspot_pass} | " if self.sos.hotspot_ssid else ""
+        msg = (
+            f"ACİL: ENKAZ ALTINDAYIM!{self._get_battery_percent()} | "
+            f"Bluetooth/Wi-Fi Direct listesinden \"ACIL_ENKAZ_ALTINDAYIM\" ağına tıkla ve benimle iletişim kur! "
+            f"({ssid_txt}İndirme: http://{ip}:{config.APK_SHARE_PORT})"
+        )
+        self.sharer.set_emergency_message(msg)
+        self._send_mesh_alert(msg)
 
     def _send_mesh_alert(self, status_text: str):
         pkt = self.mesh.send_emergency_packet(status_text)
@@ -198,9 +235,15 @@ class AcilTelsizApp(App):
         self._save_and_log(f"[{pkt['time']}] BEN: {status_text}")
 
     def _toggle_apk_share(self) -> bool:
-        url = self.sharer.toggle(self.network.get_local_ip())
-        self.screen.append_log(f"[PAYLAŞIM AKTİF] Tarayıcıdan girin: {url}" if url else "[PAYLAŞIM DURDURULDU]")
-        return bool(url)
+        if not self.sharer.is_running:
+            self.sos.activate_emergency_radios()
+            url = self.sharer.start(self._get_best_share_ip())
+            self.screen.append_log(f"[PAYLAŞIM AKTİF] Tarayıcıdan girin: {url}")
+            return bool(url)
+        self.sharer.stop()
+        self.sos.stop_hotspot()
+        self.screen.append_log("[PAYLAŞIM DURDURULDU]")
+        return False
 
 if __name__ == "__main__":
     AcilTelsizApp().run()
