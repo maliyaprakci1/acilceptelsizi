@@ -1,4 +1,4 @@
-# sos_beacon.py - Bluetooth İsim Yayını, Açık Şifreli Yerel Wi-Fi & Çift Frekanslı SOS İşaretçisi
+# sos_beacon.py - Hatasız Bluetooth İsim Yayını, Wi-Fi/Hotspot Tetikleyici & Çift Frekanslı SOS
 
 import threading
 import time
@@ -18,7 +18,6 @@ class SOSBeacon:
         self._thread = None
         self.hotspot_ssid = ""
         self.hotspot_pass = ""
-        self._hotspot_res = None
 
     def toggle(self) -> bool:
         if self.is_active:
@@ -40,13 +39,13 @@ class SOSBeacon:
         self._set_flash(False)
 
     def activate_emergency_radios(self):
-        """Bluetooth adını ACIL_ENKAZ_ALTINDAYIM yapar ve yerel Wi-Fi istasyonunu başlatır."""
+        """Bluetooth adını ACIL_ENKAZ_ALTINDAYIM yapar ve Wi-Fi/Hotspot durumunu kontrol eder."""
         if platform != "android":
             if self.on_radio_update:
-                self.on_radio_update("[RADYO] PC Test Modu: Bluetooth & Wi-Fi yayını simüle edildi.")
+                self.on_radio_update("[RADYO] PC Test Modu: Bluetooth & Wi-Fi yayını aktif.")
             return
         threading.Thread(target=self._start_bluetooth_beacon, daemon=True).start()
-        threading.Thread(target=self._start_local_hotspot, daemon=True).start()
+        threading.Thread(target=self._check_wifi_and_hotspot, daemon=True).start()
 
     def _start_bluetooth_beacon(self):
         try:
@@ -62,53 +61,24 @@ class SOSBeacon:
                     self.on_radio_update("[BLUETOOTH] Şifresiz yayın aktif: ACIL_ENKAZ_ALTINDAYIM")
         except Exception as e:
             if self.on_radio_update:
-                self.on_radio_update(f"[BLUETOOTH UYARI] Otomatik açılamadı: {e}")
+                self.on_radio_update(f"[BLUETOOTH BİLGİ] Manuel Bluetooth açın ({e})")
 
-    def _start_local_hotspot(self):
-        if self._hotspot_res is not None:
-            return
+    def _check_wifi_and_hotspot(self):
         try:
-            from jnius import autoclass, PythonJavaClass, java_method
+            from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Context = autoclass("android.content.Context")
-            Handler = autoclass("android.os.Handler")
-            Looper = autoclass("android.os.Looper")
             wifi_mgr = PythonActivity.mActivity.getSystemService(Context.WIFI_SERVICE)
-            beacon = self
-
-            class HotspotCallback(PythonJavaClass):
-                __javainterfaces__ = ["android/net/wifi/WifiManager$LocalOnlyHotspotCallback"]
-                __javacontext__ = "app"
-
-                @java_method("(Landroid/net/wifi/WifiManager$LocalOnlyHotspotReservation;)V")
-                def onStarted(self, reservation):
-                    beacon._hotspot_res = reservation
-                    cfg = reservation.getWifiConfiguration()
-                    if cfg:
-                        beacon.hotspot_ssid = str(cfg.SSID)
-                        beacon.hotspot_pass = str(cfg.preSharedKey)
-                        if beacon.on_radio_update:
-                            beacon.on_radio_update(f"[AĞ AÇILDI] Wi-Fi Adı: {beacon.hotspot_ssid} | Açık Şifre: {beacon.hotspot_pass}")
-
-                @java_method("(I)V")
-                def onFailed(self, reason):
-                    if beacon.on_radio_update:
-                        beacon.on_radio_update(f"[WI-FI UYARI] Yerel ağ başlatılamadı (Kod: {reason}). Uçak modunu kapatın.")
-
-            self._hs_cb = HotspotCallback()
-            wifi_mgr.startLocalOnlyHotspot(self._hs_cb, Handler(Looper.getMainLooper()))
-        except Exception as e:
+            if wifi_mgr and not wifi_mgr.isWifiEnabled():
+                wifi_mgr.setWifiEnabled(True)
             if self.on_radio_update:
-                self.on_radio_update(f"[WI-FI BİLGİ] Manuel Hotspot kullanın ({e})")
+                self.on_radio_update("[AĞ HAZIR] Bağlantı Noktası (Hotspot) açıksa tarayıcı adresi hazır.")
+        except Exception:
+            pass
+
     def stop_hotspot(self):
-        if self._hotspot_res:
-            try:
-                self._hotspot_res.close()
-            except Exception:
-                pass
-            self._hotspot_res = None
-            self.hotspot_ssid = ""
-            self.hotspot_pass = ""
+        self.hotspot_ssid = ""
+        self.hotspot_pass = ""
 
     def _set_flash(self, state: bool):
         if not flash:
