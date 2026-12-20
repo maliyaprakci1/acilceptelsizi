@@ -1,7 +1,8 @@
-# sos_beacon.py - İnsan (3000 Hz) + Köpek Eğitim Düdüğü (19500 Hz) Sıralı SOS İşaretçisi
+# sos_beacon.py - Bluetooth (ACIL_ENKAZ_ALTINDAYIM), Açık Şifreli Yerel Wi-Fi & Çift Frekanslı SOS Motoru
 
 import threading
 import time
+from kivy.utils import platform
 import config
 
 try:
@@ -10,13 +11,17 @@ except Exception:
     flash = None
 
 class SOSBeacon:
-    def __init__(self, audio_engine):
+    def __init__(self, audio_engine, on_beacon_info=None):
         self.audio = audio_engine
+        self.on_beacon_info = on_beacon_info
         self.is_active = False
         self._thread = None
+        self._orig_bt_name = ""
+        self._hotspot_res = None
+        self.wifi_ssid = ""
+        self.wifi_pass = ""
 
     def toggle(self) -> bool:
-        """SOS işaretçisini açar veya kapatır."""
         if self.is_active:
             self.stop()
         else:
@@ -24,61 +29,71 @@ class SOSBeacon:
         return self.is_active
 
     def start(self):
-        """Arka planda sıralı İnsan + Köpek SOS düdüğü ve flaş döngüsünü başlatır."""
         if self.is_active:
             return
         self.is_active = True
+        self.activate_emergency_radios()
         self._thread = threading.Thread(target=self._sos_loop, daemon=True)
         self._thread.start()
 
     def stop(self):
-        """SOS işaretçisini durdurur ve flaşı güvenli şekilde kapatır."""
         self.is_active = False
         self._set_flash(False)
+        self._restore_bluetooth()
+        self._stop_local_hotspot()
 
-    def _set_flash(self, state: bool):
-        if not flash:
+    def activate_emergency_radios(self):
+        """Bluetooth adını şifresiz 'ACIL_ENKAZ_ALTINDAYIM' yapar ve yerel Wi-Fi istasyonunu tetikler."""
+        if platform != "android":
+            if self.on_beacon_info:
+                self.on_beacon_info("[İŞARETÇİ] PC Modu: Bluetooth/Hotspot yayını Android cihazda aktifleşir.")
             return
+        threading.Thread(target=self._start_android_bt_and_wifi, daemon=True).start()
+
+    def _start_android_bt_and_wifi(self):
+        # 1. Şifresiz Bluetooth İsim Yayını
         try:
-            if state:
-                flash.on()
-            else:
-                flash.off()
-        except Exception:
-            pass
+            from jnius import autoclass
+            BluetoothAdapter = autoclass("android.bluetooth.BluetoothAdapter")
+            adapter = BluetoothAdapter.getDefaultAdapter()
+            if adapter:
+                if not adapter.isEnabled():
+                    adapter.enable()
+                    time.sleep(1.5)
+                if not self._orig_bt_name:
+                    self._orig_bt_name = adapter.getName() or ""
+                adapter.setName("ACIL_ENKAZ_ALTINDAYIM")
+                if self.on_beacon_info:
+                    self.on_beacon_info('[BLUETOOTH AKTİF] Çevreye şifresiz "ACIL_ENKAZ_ALTINDAYIM" adıyla yayın yapılıyor.')
+        except Exception as e:
+            if self.on_beacon_info:
+                self.on_beacon_info(f"[BLUETOOTH BİLGİ]: {e}")
 
-    def _emit_morse_sos(self, freq_hz: int, volume: float):
-        """Belirtilen frekansta uluslararası Mors SOS (... --- ...) ve kamera flaşı üretir."""
-        morse_pattern = [
-            config.SOS_BEEP_DURATION, config.SOS_BEEP_DURATION, config.SOS_BEEP_DURATION,
-            config.SOS_DASH_DURATION, config.SOS_DASH_DURATION, config.SOS_DASH_DURATION,
-            config.SOS_BEEP_DURATION, config.SOS_BEEP_DURATION, config.SOS_BEEP_DURATION,
-        ]
-        for duration in morse_pattern:
-            if not self.is_active:
-                return
-            self._set_flash(True)
-            tone = self.audio.generate_tone(freq_hz=freq_hz, duration=duration, volume=volume)
-            self.audio.play_audio_chunk(tone)
-            self._set_flash(False)
-            time.sleep(config.SOS_PAUSE_DURATION)
+        # 2. Android Yerel Wi-Fi İstasyonu (LocalOnlyHotspot) ve Açık Şifre Okuma
+        try:
+            from jnius import autoclass, PythonJavaClass, java_method
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Context = autoclass("android.content.Context")
+            Handler = autoclass("android.os.Handler")
+            Looper = autoclass("android.os.Looper")
+            wifi_mgr = PythonActivity.mActivity.getSystemService(Context.WIFI_SERVICE)
 
-    def _sos_loop(self):
-        """1. Tur: İnsanlar için 3000 Hz, 2. Tur: Kurtarma köpekleri için 19500 Hz SOS çalar."""
-        while self.is_active:
-            # 1. Tur: Kurtarma ekipleri ve çevredeki insanlar için 3000 Hz akustik düdük
-            self._emit_morse_sos(freq_hz=config.SOS_WHISTLE_FREQ, volume=0.95)
-            if not self.is_active:
-                break
-            time.sleep(1.0)
+            class HotspotCallback(PythonJavaClass):
+                __javainterfaces__ = ["android/net/wifi/WifiManager$LocalOnlyHotspotCallback"]
+                __javacontext__ = "app"
 
-            # 2. Tur: Arama kurtarma köpeklerini yönlendiren 19.500 Hz eğitim düdüğü
-            self._emit_morse_sos(freq_hz=config.SOS_DOG_WHISTLE_FREQ, volume=1.0)
-            if not self.is_active:
-                break
+                def __init__(self, outer):
+                    super().__init__()
+                    self.outer = outer
 
-            # Batarya koruması ve dışarıdaki sesleri dinleme molası (4 saniye sessizlik)
-            for _ in range(40):
-                if not self.is_active:
-                    break
-                time.sleep(0.1)
+                @java_method("(Landroid/net/wifi/WifiManager$LocalOnlyHotspotReservation;)V")
+                def onStarted(self, reservation):
+                    self.outer._hotspot_res = reservation
+                    cfg = reservation.getWifiConfiguration()
+                    if cfg:
+                        self.outer.wifi_ssid = str(cfg.SSID or "")
+                        self.outer.wifi_pass = str(cfg.preSharedKey or "")
+                        if self.outer.on_beacon_info:
+                            self.outer.on_beacon_info(
+                                f"[AĞ HAZIR] Wi-Fi Adı: {self.outer.wifi_ssid} | Açık Şifre: {self.outer.wifi_pass}"
+                            )
